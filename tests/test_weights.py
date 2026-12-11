@@ -47,6 +47,47 @@ class TestExplicitWeights(unittest.TestCase):
             weights = compute_weights(scale*self.points, scale*self.query, PHS(3))
             assert_allclose(weights * scale**orders, baseline, atol=1e-10, rtol=1e-9)
 
+    def test_third_order_polynomial_reproduction(self):
+        # Include the evaluation point and use a nonstandard column order.
+        points = np.vstack((self.points, self.query))
+        x, y = points.T
+        values = 2*x**3 + 3*x**2*y + 5*x*y**2 + 7*y**3 + x*y
+        operators = [(1, 2), (3, 0), (0, 3), (2, 1)]
+        weights = compute_weights(points, self.query, Gauss(beta=2, epsilon=2), 3,
+                                  operators=operators)
+        assert_allclose(values @ weights, [10, 12, 42, 6], atol=1e-10)
+
+    def test_fourth_order_polynomial_reproduction(self):
+        x, y = self.points.T
+        values = 2*x**2*y**2 + 3*x**4 + x**2*y
+        weights = compute_weights(self.points, self.query, Gauss(beta=2, epsilon=2), 4,
+                                  operators=[(2, 2), (4, 0)])
+        assert_allclose(values @ weights, [8, 72], atol=1e-10)
+
+    def test_explicit_operators_select_default_columns_in_requested_order(self):
+        rbf = PHS(3)
+        baseline = compute_weights(self.points, self.query, rbf)
+        weights = compute_weights(self.points, self.query, rbf,
+                                  operators=[(0, 2), (0, 0), (1, 0), (0, 2)])
+        assert_allclose(weights, baseline[:, [4, 0, 1, 4]], atol=1e-10)
+
+    def test_undefined_kernel_derivative_at_center(self):
+        points = np.vstack((self.points, self.query))
+        message = r"kernel derivative \(3, 0\) at stencil offset \(-?0\.0, -?0\.0\)"
+        with self.assertRaisesRegex(ValueError, message):
+            compute_weights(points, self.query, PHS(3), 3, operators=[(3, 0)])
+
+    def test_invalid_operators(self):
+        invalid = ([], (3, 0), [(3,)], [(3, 0, 0)], [(-1, 0)], [(1.0, 0)], [(True, 0)])
+        for operators in invalid:
+            with self.subTest(operators=operators):
+                with self.assertRaisesRegex(ValueError, "integer pairs"):
+                    compute_weights(self.points, self.query, Gauss(), operators=operators)
+        with self.assertRaisesRegex(ValueError, "polynomial degree must be at least 3"):
+            compute_weights(self.points, self.query, Gauss(), operators=[(2, 1)])
+        with self.assertRaisesRegex(ValueError, r"kernel does not support derivative \(5, 0\)"):
+            compute_weights(self.points, self.query, Gauss(), 5, operators=[(5, 0)])
+
     def test_explicit_stencil_preserves_order(self):
         weights = compute_weights(self.points, self.query, PHS(3))
         permutation = np.random.default_rng(23).permutation(len(self.points))
