@@ -3,27 +3,33 @@
 import numpy as np
 
 from .neighbors import find_neighbors, _points, _search_tree, _neighbor_ids
-from .polynomials import (
-    monomial_exponents,
-    get_poly, get_poly_x, get_poly_y, get_poly_xx, get_poly_yy, get_poly_xy,
-)
+from .polynomials import eval_monomial_deriv, get_poly, monomial_exponents
 from .stencil import get_poly_order
 
 
-POLYNOMIALS = (get_poly, get_poly_x, get_poly_y, get_poly_xx, get_poly_yy, get_poly_xy)
-OPERATORS = ("f", "dx", "dy", "dxx", "dyy", "dxy")
+# Kernel method and derivative orders in the default column order.
+OPERATORS = (
+    ("f", 0, 0),
+    ("dx", 1, 0),
+    ("dy", 0, 1),
+    ("dxx", 2, 0),
+    ("dyy", 0, 2),
+    ("dxy", 1, 1),
+)
 
 
 def _poly_data(degree):
     exps = monomial_exponents(degree)
-    rhs = np.column_stack([function(0, 0, exps) for function in POLYNOMIALS])
-    return exps, rhs
+    columns = []
+    for _, a, b in OPERATORS:
+        columns.append(eval_monomial_deriv(exps, 0, 0, a, b))
+    return exps, np.column_stack(columns)
 
 
 def _solve_weights(points, rbf, poly_matrix, poly_rhs):
     x, y = points.T
     phi = rbf.f(x[:, None]-x, y[:, None]-y)
-    kernel_rhs = np.column_stack([getattr(rbf, name)(-x, -y) for name in OPERATORS])
+    kernel_rhs = np.column_stack([getattr(rbf, name)(-x, -y) for name, _, _ in OPERATORS])
     if not all(np.all(np.isfinite(a)) for a in (phi, kernel_rhs, poly_matrix, poly_rhs)):
         raise ValueError("nonfinite RBF-FD system")
 
