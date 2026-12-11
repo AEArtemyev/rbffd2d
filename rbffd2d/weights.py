@@ -135,20 +135,22 @@ def compute_weights(points, col_point, rbf, poly_order=2, *, operators=None):
 
 def build_weights(nodes, rbf, search_mode="polyOrder", stencil_size=15,
                   poly_order=2, rho=2.5, *, tol=1e-6, search_data=None, tree=None,
-                  domain=None):
+                  domain=None, operators=None):
     """Return (neighbors, weights) at nodes, searching in search_data.
 
     Pass tree to reuse a cKDTree instead of supplying search_data. The same
     tree is used for initial search and expansion. Do not modify the tree's
     underlying coordinates. If neither is given or search_data is empty,
     search among nodes. Indices refer to search_data or tree.data.
-    Each weights[i] has shape (len(neighbors[i]), 6),
-    with columns [f, dx, dy, dxx, dyy, dxy]. In mode 'stencilSize', choose
-    the polynomial degree from the initial neighbor count; in 'polyOrder',
-    keep poly_order. Expand rank-deficient stencils by complete distance
+    Each weights[i] has one row per neighbor. By default the six columns are
+    [f, dx, dy, dxx, dyy, dxy]. Pass operators as in compute_weights to select
+    columns by (a, b) in the requested order. With explicit operators, the
+    degree must be at least max(a + b) for every stencil. In mode 'stencilSize',
+    choose the degree from the initial neighbor count. In 'polyOrder', use
+    poly_order. Expand rank-deficient stencils by complete distance
     shells, keeping the degree fixed. Raise numpy.linalg.LinAlgError if all
-    search points are exhausted or the full system is singular. Undefined
-    kernel values raise ValueError.
+    search points are exhausted or the full system is singular. Unsupported
+    or nonfinite kernel derivatives raise ValueError.
     With domain (a shapely.Polygon), both initial search and expansion use
     only nodes directly visible from each query, including boundary contacts.
     Too few initial visible nodes raise ValueError; exhaustion during rank
@@ -156,6 +158,8 @@ def build_weights(nodes, rbf, search_mode="polyOrder", stencil_size=15,
     Euclidean distances. See find_neighbors for domain validation and reuse.
     """
     nodes = _points(nodes, "nodes")
+    if operators is not None:
+        operators = _normalize_operators(operators)
     tree = _search_tree(nodes, search_data, tree)
     search = tree.data
     neighbors = find_neighbors(
@@ -167,7 +171,7 @@ def build_weights(nodes, rbf, search_mode="polyOrder", stencil_size=15,
     for i, ids in enumerate(neighbors):
         degree = get_poly_order(len(ids), 2, rho) if search_mode == "stencilSize" else poly_order
         if degree not in poly_data:
-            poly_data[degree] = _poly_data(degree)
+            poly_data[degree] = _poly_data(degree, operators)
         exps, poly_rhs = poly_data[degree]
         while True:
             points = search[ids] - nodes[i]
@@ -187,7 +191,7 @@ def build_weights(nodes, rbf, search_mode="polyOrder", stencil_size=15,
             ids = expanded
         neighbors[i] = ids
         try:
-            weights.append(_solve_weights(points, rbf, poly_matrix, poly_rhs))
+            weights.append(_solve_weights(points, rbf, poly_matrix, poly_rhs, operators))
         except (ValueError, np.linalg.LinAlgError) as error:
             raise type(error)(f"{error} at query {i}") from error
     return neighbors, weights

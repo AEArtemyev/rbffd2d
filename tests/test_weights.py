@@ -130,6 +130,44 @@ class TestExplicitWeights(unittest.TestCase):
         assert_array_equal(weights[0], expected)
 
 
+class TestBuildWeightOperators(unittest.TestCase):
+    def setUp(self):
+        self.search = np.random.default_rng(11).uniform(-1, 1, (30, 2))
+        self.query = self.search[:2]
+
+    def test_derivative_weights_in_both_search_modes(self):
+        x, y = self.search.T
+        values = 2*x**3 + 3*x**2*y + 5*x*y**2 + 7*y**3
+        for mode in ("polyOrder", "stencilSize"):
+            with self.subTest(mode=mode):
+                # Each query must use the same operators, even with a one-shot iterator.
+                operators = iter([(0, 3), (2, 1), (3, 0), (1, 2)])
+                neighbors, weights = build_weights(
+                    self.query, Gauss(beta=2, epsilon=2), search_mode=mode,
+                    stencil_size=20, poly_order=3, rho=2,
+                    search_data=self.search, operators=operators,
+                )
+                self.assertEqual(len(weights), len(self.query))
+                for ids, w in zip(neighbors, weights):
+                    self.assertEqual(w.shape, (len(ids), 4))
+                    assert_allclose(values[ids] @ w, [42, 6, 12, 10], atol=1e-10)
+
+    def test_degree_must_cover_requested_order(self):
+        for mode, degree in (("polyOrder", 2), ("stencilSize", 3)):
+            with self.subTest(mode=mode):
+                with self.assertRaisesRegex(ValueError, "polynomial degree must be at least 3"):
+                    build_weights(
+                        self.query, Gauss(beta=2), search_mode=mode, stencil_size=15,
+                        poly_order=degree, search_data=self.search, operators=[(3, 0)],
+                    )
+
+    def test_undefined_derivative_reports_query_index(self):
+        query = np.vstack(([0.13, -0.29], self.query[0]))
+        with self.assertRaisesRegex(ValueError, r"kernel derivative \(3, 0\).*at query 1"):
+            build_weights(query, PHS(3), poly_order=3, search_data=self.search,
+                          operators=[(3, 0)])
+
+
 class TestStencilExpansion(unittest.TestCase):
     def setUp(self):
         # The five closest points are collinear. The next shell restores rank.
